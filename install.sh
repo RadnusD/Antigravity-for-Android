@@ -138,13 +138,13 @@ if ! grep -q 'GOMEMLIMIT' "$BASHRC" 2>/dev/null; then
     [ "$SILENT" -eq 0 ] && echo "      Added GOMEMLIMIT=1536MiB to ~/.bashrc"
 fi
 
-# Setup xdg-open bridge to termux-open-url so agy can open browser tabs for OAuth
-if command -v termux-open-url >/dev/null 2>&1; then
-    ln -sf "$BIN_DIR/termux-open-url" "$BIN_DIR/xdg-open" 2>/dev/null || true
-    [ "$SILENT" -eq 0 ] && echo "      Configured browser bridge (xdg-open -> termux-open-url) for OAuth."
-elif command -v termux-open >/dev/null 2>&1; then
+# Setup resilient xdg-open bridge to termux-open so agy can open browser tabs for OAuth
+if command -v termux-open >/dev/null 2>&1; then
     ln -sf "$BIN_DIR/termux-open" "$BIN_DIR/xdg-open" 2>/dev/null || true
     [ "$SILENT" -eq 0 ] && echo "      Configured browser bridge (xdg-open -> termux-open) for OAuth."
+elif command -v termux-open-url >/dev/null 2>&1; then
+    ln -sf "$BIN_DIR/termux-open-url" "$BIN_DIR/xdg-open" 2>/dev/null || true
+    [ "$SILENT" -eq 0 ] && echo "      Configured browser bridge (xdg-open -> termux-open-url) for OAuth."
 fi
 
 # ==============================================================================
@@ -195,6 +195,22 @@ mkdir -p "$AUTH_DEST"
 chmod 700 "$AUTH_DEST"
 
 TOKEN_FILE="$AUTH_DEST/antigravity-oauth-token"
+if [ ! -f "$TOKEN_FILE" ]; then
+    TOKEN_LOCATIONS=(
+        "/sdcard/Download/antigravity-oauth-token"
+        "$HOME/storage/downloads/antigravity-oauth-token"
+        "$HOME/storage/shared/Download/antigravity-oauth-token"
+    )
+    for src in "${TOKEN_LOCATIONS[@]}"; do
+        if [ -f "$src" ]; then
+            cp -p "$src" "$TOKEN_FILE"
+            chmod 600 "$TOKEN_FILE"
+            [ "$SILENT" -eq 0 ] && echo "      Imported saved authentication token from: $src"
+            break
+        fi
+    done
+fi
+
 if [ -f "$TOKEN_FILE" ]; then
     chmod 600 "$TOKEN_FILE"
     [ "$SILENT" -eq 0 ] && echo "      Existing authentication token verified in ~/.gemini/antigravity-cli."
@@ -254,10 +270,10 @@ if curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
     echo " Antigravity GUI is already running on ${URL}"
     echo " Opening browser..."
     echo "======================================================"
-    if command -v termux-open-url >/dev/null 2>&1; then
-        termux-open-url "${URL}"
-    elif command -v termux-open >/dev/null 2>&1; then
+    if command -v termux-open >/dev/null 2>&1; then
         termux-open "${URL}"
+    elif command -v termux-open-url >/dev/null 2>&1; then
+        termux-open-url "${URL}"
     elif command -v xdg-open >/dev/null 2>&1; then
         xdg-open "${URL}"
     fi
@@ -293,10 +309,10 @@ export AGY_ENABLE_HUB=1
     for i in $(seq 1 30); do
         if curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
             echo "Server ready. Opening ${URL} in browser..."
-            if command -v termux-open-url >/dev/null 2>&1; then
-                termux-open-url "${URL}"
-            elif command -v termux-open >/dev/null 2>&1; then
+            if command -v termux-open >/dev/null 2>&1; then
                 termux-open "${URL}"
+            elif command -v termux-open-url >/dev/null 2>&1; then
+                termux-open-url "${URL}"
             elif command -v xdg-open >/dev/null 2>&1; then
                 xdg-open "${URL}"
             fi
@@ -338,7 +354,11 @@ case "$1" in
     start)
         if is_running; then
             echo "Antigravity Web GUI is already running (PID: $(cat "$PID_FILE"))."
-            termux-open-url "http://localhost:4400" >/dev/null 2>&1 || true
+            if command -v termux-open >/dev/null 2>&1; then
+                termux-open "http://localhost:4400" >/dev/null 2>&1 || true
+            else
+                termux-open-url "http://localhost:4400" >/dev/null 2>&1 || true
+            fi
             exit 0
         fi
         echo "Starting Antigravity Web GUI in background..."
@@ -351,7 +371,11 @@ case "$1" in
         echo $! > "$PID_FILE"
         sleep 1.5
         echo "Started. URL: http://localhost:4400"
-        termux-open-url "http://localhost:4400" >/dev/null 2>&1 || true
+        if command -v termux-open >/dev/null 2>&1; then
+            termux-open "http://localhost:4400" >/dev/null 2>&1 || true
+        else
+            termux-open-url "http://localhost:4400" >/dev/null 2>&1 || true
+        fi
         ;;
     stop)
         if is_running; then
