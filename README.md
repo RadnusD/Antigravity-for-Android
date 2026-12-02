@@ -8,11 +8,11 @@
 
 | 1. Termux One-Line Installation (Live Demo) | 2. Google OAuth Onboarding |
 | :---: | :---: |
-| <img src="assets/01-termux-install.gif" width="100%" alt="Termux Terminal Installation Demo" /> | <img src="assets/02-google-signin.jpg" width="100%" alt="Google OAuth Sign-In" /> |
+| <img src="docs/assets/01-termux-install.gif" width="100%" alt="Termux Terminal Installation Demo" /> | <img src="docs/assets/02-google-signin.jpg" width="100%" alt="Google OAuth Sign-In" /> |
 
 | 3. Mobile Web GUI Chat Workspace | 4. Agent Permissions & Turbo Mode |
 | :---: | :---: |
-| <img src="assets/03-web-gui-workspace.jpg" width="100%" alt="Antigravity Web GUI Workspace" /> | <img src="assets/04-settings-permissions.jpg" width="100%" alt="Antigravity Settings and Permissions" /> |
+| <img src="docs/assets/03-web-gui-workspace.jpg" width="100%" alt="Antigravity Web GUI Workspace" /> | <img src="docs/assets/04-settings-permissions.jpg" width="100%" alt="Antigravity Settings and Permissions" /> |
 
 ---
 
