@@ -30,7 +30,7 @@ echo "This will stop the Web GUI, remove GUI launchers,"
 echo "and restore your pure upstream Antigravity CLI."
 echo ""
 echo "NOTE: Your chat history, workspaces, and Google tokens"
-echo "in ~/.gemini/antigravity-cli are safely preserved."
+echo "in ~/.gemini/ are safely preserved."
 echo "======================================================"
 echo ""
 
@@ -158,8 +158,17 @@ if [ -f "$RESOLV_CONF" ]; then
 fi
 
 # ==============================================================================
-# Final Verification
+# Final Verification & Token Sync
 # ==============================================================================
+CLI_TOKEN="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+HUB_TOKEN="$HOME/.gemini/jetski-standalone-oauth-token"
+if [ -s "$HUB_TOKEN" ] && { [ ! -s "$CLI_TOKEN" ] || [ "$HUB_TOKEN" -nt "$CLI_TOKEN" ]; }; then
+    mkdir -p "$HOME/.gemini/antigravity-cli"
+    chmod 700 "$HOME/.gemini/antigravity-cli"
+    (umask 077 && cp "$HUB_TOKEN" "$CLI_TOKEN")
+    echo "      Synced Hub auth token back to CLI."
+fi
+
 echo ""
 echo "======================================================"
 echo "    Web GUI Successfully Removed / Reverted          "

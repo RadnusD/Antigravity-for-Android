@@ -73,13 +73,21 @@ if [ "$SILENT" -eq 0 ]; then
     echo "[3/4] Verifying private authentication storage..."
 fi
 AUTH_DEST="$HOME/.gemini/antigravity-cli"
-mkdir -p "$AUTH_DEST"
-chmod 700 "$AUTH_DEST"
+mkdir -p "$HOME/.gemini" "$AUTH_DEST"
+chmod 700 "$HOME/.gemini" "$AUTH_DEST"
 
 TOKEN_FILE="$AUTH_DEST/antigravity-oauth-token"
-if [ -f "$TOKEN_FILE" ]; then
-    chmod 600 "$TOKEN_FILE"
-    [ "$SILENT" -eq 0 ] && echo "      Existing authentication token verified in ~/.gemini/antigravity-cli."
+HUB_TOKEN_FILE="$HOME/.gemini/jetski-standalone-oauth-token"
+
+if [ -s "$TOKEN_FILE" ] && { [ ! -s "$HUB_TOKEN_FILE" ] || [ "$TOKEN_FILE" -nt "$HUB_TOKEN_FILE" ]; }; then
+    (umask 077 && cp "$TOKEN_FILE" "$HUB_TOKEN_FILE")
+elif [ -s "$HUB_TOKEN_FILE" ] && { [ ! -s "$TOKEN_FILE" ] || [ "$HUB_TOKEN_FILE" -nt "$TOKEN_FILE" ]; }; then
+    (umask 077 && cp "$HUB_TOKEN_FILE" "$TOKEN_FILE")
+fi
+
+if [ -s "$TOKEN_FILE" ] && [ -s "$HUB_TOKEN_FILE" ]; then
+    chmod 600 "$TOKEN_FILE" "$HUB_TOKEN_FILE"
+    [ "$SILENT" -eq 0 ] && echo "      Existing authentication token verified and synced (CLI <-> Hub)."
 else
     [ "$SILENT" -eq 0 ] && echo "      No local token detected. You can log in via browser on first launch."
 fi
@@ -182,6 +190,16 @@ mkdir -p "$STATE_DIR" "$LOG_DIR"
 chmod 700 "$STATE_DIR" "$LOG_DIR"
 (umask 077 && : > "$BOOT_LOG" && : > "$URL_FILE")
 
+CLI_TOKEN="$STATE_DIR/antigravity-oauth-token"
+HUB_TOKEN="$HOME/.gemini/jetski-standalone-oauth-token"
+
+# Sync OAuth token between CLI and Hub (CLI <-> Hub) before launching --hub
+if [ -s "$CLI_TOKEN" ] && { [ ! -s "$HUB_TOKEN" ] || [ "$CLI_TOKEN" -nt "$HUB_TOKEN" ]; }; then
+    (umask 077 && cp "$CLI_TOKEN" "$HUB_TOKEN")
+elif [ -s "$HUB_TOKEN" ] && { [ ! -s "$CLI_TOKEN" ] || [ "$HUB_TOKEN" -nt "$CLI_TOKEN" ]; }; then
+    (umask 077 && cp "$HUB_TOKEN" "$CLI_TOKEN")
+fi
+
 if [ "$PORT" = "0" ]; then
     PORT_REGEX='[0-9]+'
 else
@@ -207,6 +225,14 @@ fi
         echo "Server ready. Opening ${URL} in browser..."
         open_browser_url "$URL" >/dev/null 2>&1 || true
     fi
+    # If the user authenticates in the Hub UI, mirror the Hub token back to the CLI
+    for _ in $(seq 1 120); do
+        if [ -s "$HUB_TOKEN" ] && { [ ! -s "$CLI_TOKEN" ] || [ "$HUB_TOKEN" -nt "$CLI_TOKEN" ]; }; then
+            (umask 077 && cp "$HUB_TOKEN" "$CLI_TOKEN")
+            break
+        fi
+        sleep 1
+    done
 ) &
 
 # Mirror output to BOOT_LOG while keeping agy as the exec'd PID
