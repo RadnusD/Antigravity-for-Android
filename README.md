@@ -1,4 +1,4 @@
-# Antigravity for Android: Local Web GUI via Termux
+# Antigravity for Android: Local Web Antigravity 2.0 GUI via Termux
 
 > Run Google Antigravity AI natively on Android with a full mobile Web GUI at `localhost:4400`. 100% standalone, no PC, VNC, or X11 required.
 
@@ -16,12 +16,10 @@
 
 ---
 
-## Credits & Upstream Projects
+## Antigravity CLI Providers
 
-This project builds on official releases and open source contributions from the community:
-- **Google Antigravity**: Official native Android Bionic release (`https://antigravity.google/cli/install.sh`).
-- [@wallentx](https://github.com/wallentx): Maintains the automated release builds and packaging in [antigravity-cli-termux](https://github.com/wallentx/antigravity-cli-termux).
-- [@hjotha](https://github.com/hjotha) and [@Brajesh2022](https://github.com/Brajesh2022): Developed the original compatibility fixes and memory patches that allow the Antigravity CLI to run inside Android Termux.
+- **Google Antigravity**: Official native Android Bionic `agy` CLI binary (`https://antigravity.google/cli/install.sh`).
+- **Legacy Community CLI Builds**: [@wallentx](https://github.com/wallentx) ([antigravity-cli-termux](https://github.com/wallentx/antigravity-cli-termux)) maintains the glibc-repacked `agy` CLI builds, building on the original Termux compatibility and memory patches by [@hjotha](https://github.com/hjotha) and [@Brajesh2022](https://github.com/Brajesh2022).
 
 ---
 
@@ -57,9 +55,9 @@ If you are using an older device or prefer the community repack build:
 
 ```bash
 termux-setup-storage
-pkg install glibc-repo glibc-runner python -y
+pkg install glibc-repo glibc-runner -y
 curl -fsSL https://raw.githubusercontent.com/wallentx/antigravity-cli-termux/dev/install.sh | bash
-curl -fsSL https://raw.githubusercontent.com/RadnusD/Antigravity-for-Android/main/patch_gui.sh | bash
+curl -fsSL https://raw.githubusercontent.com/RadnusD/Antigravity-for-Android/main/legacy_install.sh | bash
 ```
 
 ---
@@ -98,13 +96,13 @@ If you prefer to separate the core upstream CLI installation from the Web GUI cu
    ```bash
    curl -fsSL https://raw.githubusercontent.com/wallentx/antigravity-cli-termux/dev/install.sh | bash
    ```
-2. **Apply the legacy Web GUI Patch**:
+2. **Apply the legacy Web GUI Setup**:
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/RadnusD/Antigravity-for-Android/main/patch_gui.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/RadnusD/Antigravity-for-Android/main/legacy_install.sh | bash
    ```
    Or if you have the script locally on your phone:
    ```bash
-   bash patch_gui.sh
+   bash legacy_install.sh
    ```
 
 ---
@@ -141,12 +139,12 @@ grep -q '\.local/bin' "$HOME/.bashrc" 2>/dev/null || echo 'export PATH="$HOME/.l
 Restrict lookups to IPv4 to prevent mobile connection delays:
 ```bash
 if [ -f "$PREFIX/etc/resolv.conf" ]; then
-    grep -q "no-aaaa" "$PREFIX/etc/resolv.conf" || echo "options timeout:1 attempts:2 no-aaaa" >> "$PREFIX/etc/resolv.conf"
+    grep -q "no-aaaa" "$PREFIX/etc/resolv.conf" || echo "options timeout:3 attempts:3 no-aaaa" >> "$PREFIX/etc/resolv.conf"
 else
     mkdir -p "$PREFIX/etc"
     echo "nameserver 8.8.8.8" > "$PREFIX/etc/resolv.conf"
     echo "nameserver 1.1.1.1" >> "$PREFIX/etc/resolv.conf"
-    echo "options timeout:1 attempts:2 no-aaaa" >> "$PREFIX/etc/resolv.conf"
+    echo "options timeout:3 attempts:3 no-aaaa" >> "$PREFIX/etc/resolv.conf"
 fi
 ```
 
@@ -156,24 +154,45 @@ ln -sf "$PREFIX/bin/termux-open-url" "$PREFIX/bin/xdg-open"
 ```
 
 #### 6. Create Foreground Launcher (`agy-gui`)
-Create `$PREFIX/bin/agy-gui` to launch the server and auto-open your browser:
+Create `$PREFIX/bin/agy-gui` to launch the server, capture the `#t=<bootstrapToken>` URL, and auto-open your browser:
 ```bash
 cat << 'EOF' > "$PREFIX/bin/agy-gui"
 #!/data/data/com.termux/files/usr/bin/bash
+set -e
+
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+HOME="${HOME:-/data/data/com.termux/files/home}"
 PORT=4400
 
+NEXT_IS_PORT=0
 for arg in "$@"; do
+    if [ "$NEXT_IS_PORT" -eq 1 ]; then
+        PORT="$arg"
+        NEXT_IS_PORT=0
+        continue
+    fi
     case "$arg" in
         --hub-port=*) PORT="${arg#*=}" ;;
+        --hub-port) NEXT_IS_PORT=1 ;;
     esac
 done
 
 URL="http://localhost:${PORT}"
+STATE_DIR="$HOME/.gemini/antigravity-cli"
+LOG_DIR="$STATE_DIR/log"
+BOOT_LOG="$LOG_DIR/hub_boot.log"
+URL_FILE="$STATE_DIR/hub_${PORT}.url"
 
-if curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
-    echo "Antigravity GUI is already running on ${URL}"
-    termux-open-url "${URL}" 2>/dev/null || termux-open "${URL}" 2>/dev/null || xdg-open "${URL}" 2>/dev/null
+open_browser_url() {
+    local target="$1"
+    termux-open "$target" 2>/dev/null || termux-open-url "$target" 2>/dev/null || xdg-open "$target" 2>/dev/null || true
+}
+
+if [ "$PORT" != "0" ] && curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
+    LAUNCH_URL="$URL"
+    [ -s "$URL_FILE" ] && LAUNCH_URL="$(head -n 1 "$URL_FILE" 2>/dev/null || echo "$URL")"
+    echo "Antigravity GUI is already running on ${LAUNCH_URL}"
+    open_browser_url "$LAUNCH_URL"
     exit 0
 fi
 
@@ -190,17 +209,34 @@ if [ -z "$AGY_BIN" ]; then
 fi
 
 export AGY_ENABLE_HUB=1
+mkdir -p "$STATE_DIR" "$LOG_DIR"
+chmod 700 "$STATE_DIR" "$LOG_DIR"
+(umask 077 && : > "$BOOT_LOG" && : > "$URL_FILE")
+
+if [ "$PORT" = "0" ]; then
+    PORT_REGEX='[0-9]+'
+else
+    PORT_REGEX="$PORT"
+fi
 
 (
-    for i in $(seq 1 30); do
-        if curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
-            termux-open-url "${URL}" 2>/dev/null || termux-open "${URL}" 2>/dev/null || xdg-open "${URL}" 2>/dev/null
+    LAUNCH_URL=""
+    for i in $(seq 1 60); do
+        LAUNCH_URL=$(grep -oE "http://(localhost|127\.0\.0\.1):${PORT_REGEX}/#t=[A-Za-z0-9._-]+" "$BOOT_LOG" 2>/dev/null | head -n 1 || true)
+        if [ -n "$LAUNCH_URL" ]; then
+            (umask 077 && printf '%s\n' "$LAUNCH_URL" > "$URL_FILE")
+            open_browser_url "$LAUNCH_URL"
             break
         fi
-        sleep 0.5
+        sleep 0.25
     done
+    if [ -z "$LAUNCH_URL" ] && [ "$PORT" != "0" ] && curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
+        (umask 077 && printf '%s\n' "$URL" > "$URL_FILE")
+        open_browser_url "$URL"
+    fi
 ) &
 
+exec > >(tee -a "$BOOT_LOG") 2>&1
 exec "$AGY_BIN" --hub "$@"
 EOF
 chmod +x "$PREFIX/bin/agy-gui"
@@ -214,40 +250,58 @@ Create `$PREFIX/bin/agy-service` to manage the GUI in the background:
 cat << 'EOF' > "$PREFIX/bin/agy-service"
 #!/data/data/com.termux/files/usr/bin/bash
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
-PID_FILE="$HOME/.gemini/antigravity-cli/hub.pid"
-LOG_FILE="$HOME/.gemini/antigravity-cli/log/hub.log"
-mkdir -p "$HOME/.gemini/antigravity-cli/log"
+STATE_DIR="$HOME/.gemini/antigravity-cli"
+PID_FILE="$STATE_DIR/hub.pid"
+LOG_FILE="$STATE_DIR/log/hub.log"
+URL_FILE="$STATE_DIR/hub_4400.url"
+mkdir -p "$STATE_DIR/log"
+chmod 700 "$STATE_DIR" "$STATE_DIR/log"
 
 is_running() {
     [ -f "$PID_FILE" ] && ps -p "$(cat "$PID_FILE" 2>/dev/null)" >/dev/null 2>&1
 }
 
+get_saved_url() {
+    if [ -s "$URL_FILE" ]; then
+        head -n 1 "$URL_FILE" 2>/dev/null || echo "http://localhost:4400"
+    else
+        echo "http://localhost:4400"
+    fi
+}
+
 case "$1" in
     start)
         if is_running; then
+            LAUNCH_URL="$(get_saved_url)"
             echo "Antigravity Web GUI is already running (PID: $(cat "$PID_FILE"))."
-            termux-open-url "http://localhost:4400" >/dev/null 2>&1 || true
+            echo "URL: $LAUNCH_URL"
+            termux-open "$LAUNCH_URL" >/dev/null 2>&1 || termux-open-url "$LAUNCH_URL" >/dev/null 2>&1 || true
             exit 0
         fi
+        rm -f "$URL_FILE"
         AGY_ENABLE_HUB=1 nohup "$PREFIX/bin/agy-gui" > "$LOG_FILE" 2>&1 &
         echo $! > "$PID_FILE"
-        sleep 1.5
-        echo "Started. URL: http://localhost:4400"
-        termux-open-url "http://localhost:4400" >/dev/null 2>&1 || true
+        for i in $(seq 1 40); do
+            is_running || { tail -n 20 "$LOG_FILE" 2>/dev/null || true; rm -f "$PID_FILE"; exit 1; }
+            [ -s "$URL_FILE" ] && break
+            sleep 0.25
+        done
+        echo "Started. URL: $(get_saved_url)"
         ;;
     stop)
         if is_running; then
             kill $(cat "$PID_FILE") 2>/dev/null || true
-            rm -f "$PID_FILE"
+            rm -f "$PID_FILE" "$URL_FILE"
             echo "Antigravity Web GUI stopped."
         else
+            rm -f "$PID_FILE" "$URL_FILE"
             echo "Antigravity Web GUI is not running."
         fi
         ;;
     status)
         if is_running; then
             echo "Antigravity Web GUI is running (PID: $(cat "$PID_FILE"))."
-            echo "URL: http://localhost:4400"
+            echo "URL: $(get_saved_url)"
         else
             echo "Antigravity Web GUI is stopped."
         fi
@@ -281,11 +335,10 @@ termux-setup-storage
 ```
 
 #### 2. Install Dependencies
-Antigravity requires glibc packages and Python for the web logo patch:
+Antigravity requires glibc packages:
 ```bash
 pkg install glibc-repo -y
 pkg install glibc-runner -y
-pkg install python -y
 ```
 
 #### 3. Install Antigravity CLI
@@ -298,12 +351,12 @@ curl -fsSL https://raw.githubusercontent.com/wallentx/antigravity-cli-termux/dev
 #### 4. Configure Fast DNS Resolution
 ```bash
 if [ -f "$PREFIX/etc/resolv.conf" ]; then
-    grep -q "no-aaaa" "$PREFIX/etc/resolv.conf" || echo "options timeout:1 attempts:2 no-aaaa" >> "$PREFIX/etc/resolv.conf"
+    grep -q "no-aaaa" "$PREFIX/etc/resolv.conf" || echo "options timeout:3 attempts:3 no-aaaa" >> "$PREFIX/etc/resolv.conf"
 else
     mkdir -p "$PREFIX/etc"
     echo "nameserver 8.8.8.8" > "$PREFIX/etc/resolv.conf"
     echo "nameserver 1.1.1.1" >> "$PREFIX/etc/resolv.conf"
-    echo "options timeout:1 attempts:2 no-aaaa" >> "$PREFIX/etc/resolv.conf"
+    echo "options timeout:3 attempts:3 no-aaaa" >> "$PREFIX/etc/resolv.conf"
 fi
 ```
 
@@ -311,27 +364,48 @@ fi
 ```bash
 cat << 'EOF' > "$PREFIX/bin/agy-gui"
 #!/data/data/com.termux/files/usr/bin/bash
+set -e
+
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+HOME="${HOME:-/data/data/com.termux/files/home}"
 PORT=4400
 
+NEXT_IS_PORT=0
 for arg in "$@"; do
+    if [ "$NEXT_IS_PORT" -eq 1 ]; then
+        PORT="$arg"
+        NEXT_IS_PORT=0
+        continue
+    fi
     case "$arg" in
         --hub-port=*) PORT="${arg#*=}" ;;
+        --hub-port) NEXT_IS_PORT=1 ;;
     esac
 done
 
 URL="http://localhost:${PORT}"
+STATE_DIR="$HOME/.gemini/antigravity-cli"
+LOG_DIR="$STATE_DIR/log"
+BOOT_LOG="$LOG_DIR/hub_boot.log"
+URL_FILE="$STATE_DIR/hub_${PORT}.url"
+
+open_browser_url() {
+    local target="$1"
+    termux-open "$target" 2>/dev/null || termux-open-url "$target" 2>/dev/null || xdg-open "$target" 2>/dev/null || true
+}
 
 # 1. Ensure fast DNS
 RESOLV_CONF="$PREFIX/etc/resolv.conf"
 if [ -f "$RESOLV_CONF" ] && ! grep -q "no-aaaa" "$RESOLV_CONF" 2>/dev/null; then
-    echo "options timeout:1 attempts:2 no-aaaa" >> "$RESOLV_CONF"
+    echo "options timeout:3 attempts:3 no-aaaa" >> "$RESOLV_CONF"
 fi
 
 # 2. Check if already running on target port
-if curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
-    echo "Antigravity GUI is already running on ${URL}"
-    termux-open-url "${URL}" 2>/dev/null || termux-open "${URL}" 2>/dev/null || xdg-open "${URL}" 2>/dev/null
+if [ "$PORT" != "0" ] && curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
+    LAUNCH_URL="$URL"
+    [ -s "$URL_FILE" ] && LAUNCH_URL="$(head -n 1 "$URL_FILE" 2>/dev/null || echo "$URL")"
+    echo "Antigravity GUI is already running on ${LAUNCH_URL}"
+    open_browser_url "$LAUNCH_URL"
     exit 0
 fi
 
@@ -350,23 +424,35 @@ if [ -z "$AGY_BIN" ]; then
     exit 1
 fi
 
-# 4. Auto-verify and restore GUI patch if upstream replaced binary
-if [ -x "$PREFIX/bin/agy-patch" ]; then
-    "$PREFIX/bin/agy-patch" --silent >/dev/null 2>&1 || true
+export AGY_ENABLE_HUB=1
+mkdir -p "$STATE_DIR" "$LOG_DIR"
+chmod 700 "$STATE_DIR" "$LOG_DIR"
+(umask 077 && : > "$BOOT_LOG" && : > "$URL_FILE")
+
+if [ "$PORT" = "0" ]; then
+    PORT_REGEX='[0-9]+'
+else
+    PORT_REGEX="$PORT"
 fi
 
-export AGY_ENABLE_HUB=1
-
 (
-    for i in $(seq 1 30); do
-        if curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
-            termux-open-url "${URL}" 2>/dev/null || termux-open "${URL}" 2>/dev/null || xdg-open "${URL}" 2>/dev/null
+    LAUNCH_URL=""
+    for i in $(seq 1 60); do
+        LAUNCH_URL=$(grep -oE "http://(localhost|127\.0\.0\.1):${PORT_REGEX}/#t=[A-Za-z0-9._-]+" "$BOOT_LOG" 2>/dev/null | head -n 1 || true)
+        if [ -n "$LAUNCH_URL" ]; then
+            (umask 077 && printf '%s\n' "$LAUNCH_URL" > "$URL_FILE")
+            open_browser_url "$LAUNCH_URL"
             break
         fi
-        sleep 0.5
+        sleep 0.25
     done
+    if [ -z "$LAUNCH_URL" ] && [ "$PORT" != "0" ] && curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
+        (umask 077 && printf '%s\n' "$URL" > "$URL_FILE")
+        open_browser_url "$URL"
+    fi
 ) &
 
+exec > >(tee -a "$BOOT_LOG") 2>&1
 exec "$AGY_BIN" --hub "$@"
 EOF
 chmod +x "$PREFIX/bin/agy-gui"
@@ -378,33 +464,51 @@ ln -sf "$PREFIX/bin/agy-gui" "$PREFIX/bin/agy-hub"
 cat << 'EOF' > "$PREFIX/bin/agy-service"
 #!/data/data/com.termux/files/usr/bin/bash
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
-PID_FILE="$HOME/.gemini/antigravity-cli/hub.pid"
-LOG_FILE="$HOME/.gemini/antigravity-cli/log/hub.log"
-mkdir -p "$HOME/.gemini/antigravity-cli/log"
+STATE_DIR="$HOME/.gemini/antigravity-cli"
+PID_FILE="$STATE_DIR/hub.pid"
+LOG_FILE="$STATE_DIR/log/hub.log"
+URL_FILE="$STATE_DIR/hub_4400.url"
+mkdir -p "$STATE_DIR/log"
+chmod 700 "$STATE_DIR" "$STATE_DIR/log"
 
 is_running() {
     [ -f "$PID_FILE" ] && ps -p "$(cat "$PID_FILE" 2>/dev/null)" >/dev/null 2>&1
 }
 
+get_saved_url() {
+    if [ -s "$URL_FILE" ]; then
+        head -n 1 "$URL_FILE" 2>/dev/null || echo "http://localhost:4400"
+    else
+        echo "http://localhost:4400"
+    fi
+}
+
 case "$1" in
     start)
         if is_running; then
+            LAUNCH_URL="$(get_saved_url)"
             echo "Antigravity Web GUI is already running (PID: $(cat "$PID_FILE"))."
-            termux-open-url "http://localhost:4400" >/dev/null 2>&1 || true
+            echo "URL: $LAUNCH_URL"
+            termux-open "$LAUNCH_URL" >/dev/null 2>&1 || termux-open-url "$LAUNCH_URL" >/dev/null 2>&1 || true
             exit 0
         fi
+        rm -f "$URL_FILE"
         AGY_ENABLE_HUB=1 nohup "$PREFIX/bin/agy-gui" > "$LOG_FILE" 2>&1 &
         echo $! > "$PID_FILE"
-        sleep 1.5
-        echo "Started. URL: http://localhost:4400"
-        termux-open-url "http://localhost:4400" >/dev/null 2>&1 || true
+        for i in $(seq 1 40); do
+            is_running || { tail -n 20 "$LOG_FILE" 2>/dev/null || true; rm -f "$PID_FILE"; exit 1; }
+            [ -s "$URL_FILE" ] && break
+            sleep 0.25
+        done
+        echo "Started. URL: $(get_saved_url)"
         ;;
     stop)
         if is_running; then
             kill $(cat "$PID_FILE") 2>/dev/null || true
-            rm -f "$PID_FILE"
+            rm -f "$PID_FILE" "$URL_FILE"
             echo "Antigravity Web GUI stopped."
         else
+            rm -f "$PID_FILE" "$URL_FILE"
             echo "Antigravity Web GUI is not running."
         fi
         ;;
@@ -455,25 +559,26 @@ The Web GUI can be installed to your Android home screen via Chrome to provide a
 3. Select **Install app** (or **Add to Home screen**).
 4. Tap **Install**.
 
-The patched official Google Antigravity icon will be added to your Android home screen. Tapping it opens Antigravity in full-screen standalone app mode without browser toolbars or address bars.
+The Favicon icon (Giftbox) will be added to your Android home screen. Tapping it opens Antigravity in full-screen standalone app mode without browser toolbars or address bars.
 
 ---
 
 ## Authentication
 
-The CLI authenticates with Google Account credentials:
+The CLI and Local Web GUI authenticate with your Google Account credentials:
 
-- **Web GUI Sign-In**:
-  1. On first launch, sign-in is prompted directly inside the Web GUI (`http://localhost:4400`).
-  2. Tap **Sign In** to redirect to a new browser tab and complete Google authentication (automatically opened via `xdg-open` bridge).
-  3. Once signed in, return to the `localhost:4400` tab and wait a few moments; the Antigravity workspace will open automatically.
+- **Web GUI Sign-In (Desktop 2.0 Flow)**:
+  1. On first launch, the Web GUI opens your authenticated `http://localhost:4400/#t=...` workspace and prompts you to sign in.
+  2. Tap **Sign In** and use **Copy sign-in link** (or copy the Google OAuth URL shown on the sign-in screen).
+  3. Open a new browser tab, paste the copied sign-in link, and complete Google authentication there.
+  4. Once authentication finishes, switch back to your **previous `localhost:4400` Web GUI tab** to continue directly into your Antigravity Desktop 2.0 workspace.
 - **Session Storage**: OAuth credentials are saved locally at `~/.gemini/antigravity-cli/antigravity-oauth-token` so subsequent launches remain signed in.
 - **Sign Out**: Sign-out should be performed directly within the Web GUI interface via your account settings to clear active session credentials.
 - **Privacy First**: All tokens are strictly stored inside `~/.gemini/antigravity-cli/` with secure permissions (`chmod 700` on directory, `chmod 600` on token). No outside storage or personal directories are scanned.
 
 ---
 
-## Terms of Service, Security & Session Isolation
+## Terms of Service, Security & Shared Sessions
 
 > [!WARNING]
 > Autonomous AI coding agents carry inherent security risks, including autonomous command execution, prompt injection, and environment changes. Always monitor and verify actions taken by the agent.
@@ -482,8 +587,11 @@ By using Antigravity CLI, you agree to Google's product terms and data use polic
 - **Terms of Service**: [antigravity.google/terms](https://antigravity.google/terms)
 - **Privacy Policy**: [policies.google.com/privacy](https://policies.google.com/privacy)
 
-### Session Isolation (Web GUI vs. Termux CLI)
-The Web GUI running on `localhost:4400` is completely separated from the Termux terminal CLI. All conversations, active tasks, and context inside the browser Web GUI are not visible, mirrored, or shared with the Termux terminal prompt, and vice versa. Each interface operates in its own isolated runtime session.
+### Shared Project Chats (Web GUI & Termux CLI)
+Both the `localhost:4400` Web GUI (`agy --hub`) and the Termux terminal CLI (`agy`) read and write the same local workspace and conversation store under `~/.gemini/antigravity-cli/`. All project chats and conversations created in the `agy` CLI are visible and can be resumed or continued directly inside the Web GUI (and vice versa), while each running process keeps its own independent runtime session.
+
+> [!CAUTION]
+> Shared CLI/GUI chat visibility depends on the upstream `agy` CLI storage structure and may change in a future Antigravity CLI update.
 
 ---
 
@@ -491,7 +599,7 @@ The Web GUI running on `localhost:4400` is completely separated from the Termux 
 
 1. **100% Standalone on Android (No PC Required)**: Only your Android phone and an internet connection are needed. Unlike remote desktop streamers or relay proxies, the complete Antigravity CLI engine runs natively on your phone inside Termux, delivering the official Google Antigravity desktop Web GUI experience directly in your mobile browser.
 2. **Embedded Web Assets**: The compiled engine binary contains Google's official React web bundle internally. When executed with `--hub`, it serves this full desktop interface locally over HTTP on port 4400.
-3. **Automated Browser Launch**: The launcher polls `http://127.0.0.1:4400` until the local server is ready, then automatically opens your default Android browser directly into the workspace.
+3. **Authenticated Browser Launch (`#t=` Bootstrap Token)**: `agy-gui` captures the one-time `#t=<bootstrapToken>` URL printed by `agy --hub` at startup (saved privately with `chmod 600` in `~/.gemini/antigravity-cli/`), then automatically opens your Android browser so the Web GUI exchanges it at `/auth` for a valid session CSRF token.
 4. **Token Management**: Google OAuth tokens stored at `~/.gemini/antigravity-cli/antigravity-oauth-token` are automatically loaded on each launch for immediate authentication.
 
 ---
@@ -558,10 +666,10 @@ When `http://localhost:4400` is open in Chrome:
 1. Tap the three-dot menu (**⋮**) in the top-right corner.
 2. Tap **Install app** (or **Add to Home screen**).
 3. Confirm **Install**.
-The official Google Antigravity app icon is placed on your home screen and launches in full-screen standalone mode without URL bars.
+The Favicon icon (Giftbox) is placed on your home screen and launches in full-screen standalone mode without URL bars.
 
 ### How does Google authentication work?
-On first launch, Antigravity displays an onboarding screen at `http://localhost:4400/onboard`. Tap **Continue with Google**, and the browser bridge automatically opens an OAuth sign-in tab. Once completed, tokens are stored securely in `~/.gemini/antigravity-cli/antigravity-oauth-token` (`chmod 600`).
+On first launch, Antigravity displays the Google sign-in prompt in the Web GUI (`http://localhost:4400`). Use **Copy sign-in link**, paste and complete Google authentication in a browser tab, and then return to your previous `localhost:4400` tab to continue in your Antigravity Desktop 2.0 workspace. Once completed, tokens are stored securely in `~/.gemini/antigravity-cli/antigravity-oauth-token` (`chmod 600`).
 
 ---
 
@@ -611,7 +719,7 @@ Test by running: `xdg-open https://google.com` (should open your default Android
 **Cause**: Mobile carriers often fail or delay IPv6 AAAA DNS lookups.  
 **Fix**: Configure Termux resolver to prioritize IPv4:
 ```bash
-echo "options timeout:1 attempts:2 no-aaaa" >> $PREFIX/etc/resolv.conf
+echo "options timeout:3 attempts:3 no-aaaa" >> $PREFIX/etc/resolv.conf
 echo 'export NODE_OPTIONS="--dns-result-order=ipv4first"' >> ~/.bashrc
 source ~/.bashrc
 ```
@@ -634,6 +742,13 @@ source ~/.bashrc
 ### 8. "There was an unexpected issue setting up your account: Failed to fetch"
 **Cause**: Accessing the Web GUI via `http://127.0.0.1:4400` instead of `http://localhost:4400`, or setting `GODEBUG="netdns=go"` which breaks external Android DNS.  
 **Fix**: Always access the Web GUI using `http://localhost:4400` so Google's Cloud OAuth whitelist permits authentication, and ensure `GODEBUG` is unset so Android's native `netd` daemon resolves `accounts.google.com`.
+
+### 9. Blank / Empty White Page on `http://localhost:4400` (`Missing LS CSRF token cookie`)
+**Cause**: Newer `agy` CLI releases (`1.5.21+`) no longer embed a static CSRF token in `index.html`. Opening bare `http://localhost:4400` without the `#t=<bootstrapToken>` URL fragment causes `/main.js` to throw `Missing LS CSRF token cookie` before the React UI mounts.  
+**Fix**:
+- Update to `install.sh` **v1.1.2+** (`bash install.sh` or re-run the quick install command) and launch via `agy-gui` or `agy-service start`.
+- `agy-gui` automatically extracts the `http://localhost:4400/#t=<token>` URL printed by `agy --hub` and opens it in your browser.
+- If reopening manually while the server is running, copy the tokenized URL shown by `agy-service status`.
 
 ---
 

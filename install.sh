@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ==============================================================================
-# Google Antigravity Web GUI Setup for Official Release (Android / Termux)
+# Google Antigravity Web GUI Setup for Official Release (Android / Termux) v1.1.2
 # ==============================================================================
 # Configures the local Web GUI, browser launchers, service manager, and Termux
 # environment for the official Google Antigravity CLI binary installed via:
@@ -170,7 +170,7 @@ fi
 RESOLV_CONF="$PREFIX/etc/resolv.conf"
 if [ -f "$RESOLV_CONF" ]; then
     if ! grep -q "no-aaaa" "$RESOLV_CONF" 2>/dev/null; then
-        echo "options timeout:1 attempts:2 no-aaaa" >> "$RESOLV_CONF"
+        echo "options timeout:3 attempts:3 no-aaaa" >> "$RESOLV_CONF"
         [ "$SILENT" -eq 0 ] && echo "      Applied fast DNS resolver configuration."
     else
         [ "$SILENT" -eq 0 ] && echo "      DNS resolver already optimized."
@@ -179,7 +179,7 @@ else
     mkdir -p "$(dirname "$RESOLV_CONF")"
     echo "nameserver 8.8.8.8" > "$RESOLV_CONF"
     echo "nameserver 1.1.1.1" >> "$RESOLV_CONF"
-    echo "options timeout:1 attempts:2 no-aaaa" >> "$RESOLV_CONF"
+    echo "options timeout:3 attempts:3 no-aaaa" >> "$RESOLV_CONF"
     [ "$SILENT" -eq 0 ] && echo "      Created resolv.conf with fast DNS settings."
 fi
 
@@ -195,22 +195,6 @@ mkdir -p "$AUTH_DEST"
 chmod 700 "$AUTH_DEST"
 
 TOKEN_FILE="$AUTH_DEST/antigravity-oauth-token"
-if [ ! -f "$TOKEN_FILE" ]; then
-    TOKEN_LOCATIONS=(
-        "/sdcard/Download/antigravity-oauth-token"
-        "$HOME/storage/downloads/antigravity-oauth-token"
-        "$HOME/storage/shared/Download/antigravity-oauth-token"
-    )
-    for src in "${TOKEN_LOCATIONS[@]}"; do
-        if [ -f "$src" ]; then
-            cp -p "$src" "$TOKEN_FILE"
-            chmod 600 "$TOKEN_FILE"
-            [ "$SILENT" -eq 0 ] && echo "      Imported saved authentication token from: $src"
-            break
-        fi
-    done
-fi
-
 if [ -f "$TOKEN_FILE" ]; then
     chmod 600 "$TOKEN_FILE"
     [ "$SILENT" -eq 0 ] && echo "      Existing authentication token verified in ~/.gemini/antigravity-cli."
@@ -235,14 +219,36 @@ PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 HOME="${HOME:-/data/data/com.termux/files/home}"
 PORT=4400
 
-# Parse custom port if provided
+# Parse custom port if provided (--hub-port=N or --hub-port N)
+NEXT_IS_PORT=0
 for arg in "$@"; do
+    if [ "$NEXT_IS_PORT" -eq 1 ]; then
+        PORT="$arg"
+        NEXT_IS_PORT=0
+        continue
+    fi
     case "$arg" in
         --hub-port=*) PORT="${arg#*=}" ;;
+        --hub-port) NEXT_IS_PORT=1 ;;
     esac
 done
 
 URL="http://localhost:${PORT}"
+STATE_DIR="$HOME/.gemini/antigravity-cli"
+LOG_DIR="$STATE_DIR/log"
+BOOT_LOG="$LOG_DIR/hub_boot.log"
+URL_FILE="$STATE_DIR/hub_${PORT}.url"
+
+open_browser_url() {
+    local target="$1"
+    if command -v termux-open >/dev/null 2>&1; then
+        termux-open "$target"
+    elif command -v termux-open-url >/dev/null 2>&1; then
+        termux-open-url "$target"
+    elif command -v xdg-open >/dev/null 2>&1; then
+        xdg-open "$target"
+    fi
+}
 
 # Acquire Termux wake lock to prevent Android from killing/suspending the language server
 if command -v termux-wake-lock >/dev/null 2>&1; then
@@ -261,22 +267,23 @@ fi
 
 RESOLV_CONF="$PREFIX/etc/resolv.conf"
 if [ -f "$RESOLV_CONF" ] && ! grep -q "no-aaaa" "$RESOLV_CONF" 2>/dev/null; then
-    echo "options timeout:1 attempts:2 no-aaaa" >> "$RESOLV_CONF"
+    echo "options timeout:3 attempts:3 no-aaaa" >> "$RESOLV_CONF"
 fi
 
 # Check if already running on target port
-if curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
+if [ "$PORT" != "0" ] && curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
+    LAUNCH_URL="$URL"
+    if [ -s "$URL_FILE" ]; then
+        SAVED_URL="$(head -n 1 "$URL_FILE" 2>/dev/null || true)"
+        if [ -n "$SAVED_URL" ]; then
+            LAUNCH_URL="$SAVED_URL"
+        fi
+    fi
     echo "======================================================"
-    echo " Antigravity GUI is already running on ${URL}"
+    echo " Antigravity GUI is already running on ${LAUNCH_URL}"
     echo " Opening browser..."
     echo "======================================================"
-    if command -v termux-open >/dev/null 2>&1; then
-        termux-open "${URL}"
-    elif command -v termux-open-url >/dev/null 2>&1; then
-        termux-open-url "${URL}"
-    elif command -v xdg-open >/dev/null 2>&1; then
-        xdg-open "${URL}"
-    fi
+    open_browser_url "$LAUNCH_URL"
     exit 0
 fi
 
@@ -304,24 +311,39 @@ export NODE_OPTIONS="--dns-result-order=ipv4first"
 export GOMEMLIMIT=1536MiB
 export AGY_ENABLE_HUB=1
 
-# Auto-open browser as soon as server responds
+mkdir -p "$STATE_DIR" "$LOG_DIR"
+chmod 700 "$STATE_DIR" "$LOG_DIR"
+(umask 077 && : > "$BOOT_LOG" && : > "$URL_FILE")
+
+if [ "$PORT" = "0" ]; then
+    PORT_REGEX='[0-9]+'
+else
+    PORT_REGEX="$PORT"
+fi
+
+# Wait for agy --hub to emit the authenticated #t=<bootstrapToken> URL, then open browser
 (
-    for i in $(seq 1 30); do
-        if curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
-            echo "Server ready. Opening ${URL} in browser..."
-            if command -v termux-open >/dev/null 2>&1; then
-                termux-open "${URL}"
-            elif command -v termux-open-url >/dev/null 2>&1; then
-                termux-open-url "${URL}"
-            elif command -v xdg-open >/dev/null 2>&1; then
-                xdg-open "${URL}"
-            fi
+    LAUNCH_URL=""
+    for i in $(seq 1 60); do
+        LAUNCH_URL=$(grep -oE "http://(localhost|127\.0\.0\.1):${PORT_REGEX}/#t=[A-Za-z0-9._-]+" "$BOOT_LOG" 2>/dev/null | head -n 1 || true)
+        if [ -n "$LAUNCH_URL" ]; then
+            (umask 077 && printf '%s\n' "$LAUNCH_URL" > "$URL_FILE")
+            echo "Server ready. Opening ${LAUNCH_URL} in browser..."
+            open_browser_url "$LAUNCH_URL" >/dev/null 2>&1 || true
             break
         fi
-        sleep 0.5
+        sleep 0.25
     done
+    # Fallback for older agy binaries that do not emit a #t= bootstrap URL
+    if [ -z "$LAUNCH_URL" ] && [ "$PORT" != "0" ] && curl -s -m 1 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
+        (umask 077 && printf '%s\n' "$URL" > "$URL_FILE")
+        echo "Server ready. Opening ${URL} in browser..."
+        open_browser_url "$URL" >/dev/null 2>&1 || true
+    fi
 ) &
 
+# Mirror output to BOOT_LOG while keeping agy as the exec'd PID
+exec > >(tee -a "$BOOT_LOG") 2>&1
 exec "$AGY_BIN" --hub "$@"
 EOF
 chmod +x "$BIN_DIR/agy-gui"
@@ -336,9 +358,12 @@ cat << 'EOF' > "$BIN_DIR/agy-service"
 # Background daemon manager for Antigravity Web GUI
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 HOME="${HOME:-/data/data/com.termux/files/home}"
-PID_FILE="$HOME/.gemini/antigravity-cli/hub.pid"
-LOG_FILE="$HOME/.gemini/antigravity-cli/log/hub.log"
-mkdir -p "$HOME/.gemini/antigravity-cli/log"
+STATE_DIR="$HOME/.gemini/antigravity-cli"
+PID_FILE="$STATE_DIR/hub.pid"
+LOG_FILE="$STATE_DIR/log/hub.log"
+URL_FILE="$STATE_DIR/hub_4400.url"
+mkdir -p "$STATE_DIR/log"
+chmod 700 "$STATE_DIR" "$STATE_DIR/log"
 
 is_running() {
     if [ -f "$PID_FILE" ]; then
@@ -350,46 +375,72 @@ is_running() {
     return 1
 }
 
+get_saved_url() {
+    if [ -s "$URL_FILE" ]; then
+        head -n 1 "$URL_FILE" 2>/dev/null || echo "http://localhost:4400"
+    else
+        echo "http://localhost:4400"
+    fi
+}
+
+open_browser_url() {
+    local target="$1"
+    if command -v termux-open >/dev/null 2>&1; then
+        termux-open "$target" >/dev/null 2>&1 || true
+    elif command -v termux-open-url >/dev/null 2>&1; then
+        termux-open-url "$target" >/dev/null 2>&1 || true
+    elif command -v xdg-open >/dev/null 2>&1; then
+        xdg-open "$target" >/dev/null 2>&1 || true
+    fi
+}
+
 case "$1" in
     start)
         if is_running; then
+            LAUNCH_URL="$(get_saved_url)"
             echo "Antigravity Web GUI is already running (PID: $(cat "$PID_FILE"))."
-            if command -v termux-open >/dev/null 2>&1; then
-                termux-open "http://localhost:4400" >/dev/null 2>&1 || true
-            else
-                termux-open-url "http://localhost:4400" >/dev/null 2>&1 || true
-            fi
+            echo "URL: $LAUNCH_URL"
+            open_browser_url "$LAUNCH_URL"
             exit 0
         fi
         echo "Starting Antigravity Web GUI in background..."
         if command -v termux-wake-lock >/dev/null 2>&1; then
             termux-wake-lock 2>/dev/null || true
         fi
+        rm -f "$URL_FILE"
         export NODE_OPTIONS="--dns-result-order=ipv4first"
         export GOMEMLIMIT=1536MiB
         AGY_ENABLE_HUB=1 nohup "$PREFIX/bin/agy-gui" > "$LOG_FILE" 2>&1 &
         echo $! > "$PID_FILE"
-        sleep 1.5
-        echo "Started. URL: http://localhost:4400"
-        if command -v termux-open >/dev/null 2>&1; then
-            termux-open "http://localhost:4400" >/dev/null 2>&1 || true
-        else
-            termux-open-url "http://localhost:4400" >/dev/null 2>&1 || true
-        fi
+        # Wait for agy-gui to capture the #t=<token> URL and launch the browser
+        for i in $(seq 1 40); do
+            if ! is_running; then
+                echo "[-] Antigravity Web GUI failed to start. Recent logs:"
+                tail -n 20 "$LOG_FILE" 2>/dev/null || true
+                rm -f "$PID_FILE"
+                exit 1
+            fi
+            if [ -s "$URL_FILE" ]; then
+                break
+            fi
+            sleep 0.25
+        done
+        echo "Started. URL: $(get_saved_url)"
         ;;
     stop)
         if is_running; then
             kill $(cat "$PID_FILE") 2>/dev/null || true
-            rm -f "$PID_FILE"
+            rm -f "$PID_FILE" "$URL_FILE"
             echo "Antigravity Web GUI stopped."
         else
+            rm -f "$PID_FILE" "$URL_FILE"
             echo "Antigravity Web GUI is not running."
         fi
         ;;
     status)
         if is_running; then
             echo "Antigravity Web GUI is running (PID: $(cat "$PID_FILE"))."
-            echo "URL: http://localhost:4400"
+            echo "URL: $(get_saved_url)"
         else
             echo "Antigravity Web GUI is stopped."
         fi

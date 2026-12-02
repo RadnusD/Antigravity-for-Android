@@ -34,8 +34,8 @@
     "applicationCategory": "DeveloperApplication",
     "description": "Standalone installer and runtime manager for running Google Antigravity AI with a local Web GUI in Android Termux.",
     "license": "https://opensource.org/licenses/Apache-2.0",
-    "softwareVersion": "1.1.1",
-    "downloadUrl": "https://github.com/RadnusD/Antigravity-for-Android/releases/tag/v1.1.1",
+    "softwareVersion": "1.1.2",
+    "downloadUrl": "https://github.com/RadnusD/Antigravity-for-Android/releases/tag/v1.1.2",
     "offers": {
       "@type": "Offer",
       "price": "0",
@@ -633,7 +633,7 @@
         <a href="#faq" class="nav-link">Documentation</a>
         <a href="https://github.com/RadnusD/Antigravity-for-Android" class="btn-github" target="_blank" rel="noopener">
           <span>GitHub</span>
-          <span style="font-family: var(--font-mono); font-size: 0.8rem; opacity: 0.6;">v1.1.1</span>
+          <span style="font-family: var(--font-mono); font-size: 0.8rem; opacity: 0.6;">v1.1.2</span>
         </a>
       </div>
     </div>
@@ -750,7 +750,7 @@
           </div>
           <div class="accordion-content">
             <div class="accordion-body">
-              Run <code>agy-gui</code> in Termux for active foreground mode, or run <code>agy-service start</code> to run headlessly in the background. Your default Android browser opens directly to <code>http://localhost:4400</code>.
+              Run <code>agy-gui</code> in Termux for active foreground mode, or run <code>agy-service start</code> to run headlessly in the background. Your default Android browser opens automatically with the authenticated <code>http://localhost:4400/#t=...</code> workspace URL.
             </div>
           </div>
         </div>
@@ -932,7 +932,7 @@
       {
         badge: "STEP 04",
         title: "Google OAuth Onboarding",
-        desc: "Standard Google authentication handled via automatic xdg-open browser redirection on first launch.",
+        desc: "Sign in using Copy sign-in link in an auth tab, then return to your previous localhost:4400 tab to continue in Desktop 2.0.",
         src: "assets/02-google-signin.jpg",
         points: [
           "Standard Google account sign-in flow",
